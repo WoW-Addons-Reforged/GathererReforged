@@ -57,6 +57,7 @@ end
 
 -- Dynamically ensure GathererMapOverlayParent & child frames sit ABOVE Blizzard MapExplorationPinTemplate,
 -- Leatrix_Maps reveal overlays, and MapWise's ForeverAtlasTerrainLayer (MapWiseAPI.Map.view / pinLevel)
+local lastLayerCanvas, lastLayerBaseLevel, lastLayerW, lastLayerH, lastLayerOverlayCount
 function Gatherer.MapNotes.UpdateOverlayLayering()
 	if not GathererMapOverlayParent then return end
 	local canvas = (WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas())
@@ -67,11 +68,14 @@ function Gatherer.MapNotes.UpdateOverlayLayering()
 		GathererMapOverlayParent:SetParent(canvas)
 		GathererMapOverlayParent:ClearAllPoints()
 		GathererMapOverlayParent:SetAllPoints(canvas)
+		lastLayerCanvas = nil
 	end
 
 	local cw, ch = canvas:GetWidth(), canvas:GetHeight()
 	if cw and ch and cw > 0 and ch > 0 then
-		GathererMapOverlayParent:SetSize(cw, ch)
+		if cw ~= lastLayerW or ch ~= lastLayerH then
+			GathererMapOverlayParent:SetSize(cw, ch)
+		end
 	end
 
 	local baseLevel = (canvas:GetFrameLevel() or 1) + 50
@@ -108,6 +112,21 @@ function Gatherer.MapNotes.UpdateOverlayLayering()
 	end
 
 	baseLevel = math.max(baseLevel, 2100)
+
+	local overlayCount = #GathererMapOverlayParent
+	if canvas == lastLayerCanvas
+		and baseLevel == lastLayerBaseLevel
+		and cw == lastLayerW
+		and ch == lastLayerH
+		and overlayCount == lastLayerOverlayCount
+	then
+		return
+	end
+	lastLayerCanvas = canvas
+	lastLayerBaseLevel = baseLevel
+	lastLayerW = cw
+	lastLayerH = ch
+	lastLayerOverlayCount = overlayCount
 
 	if GathererMapOverlayParent:GetFrameLevel() ~= baseLevel then
 		GathererMapOverlayParent:SetFrameLevel(baseLevel)
@@ -252,6 +271,28 @@ elseif ( Menu and Menu.ModifyMenu ) then
 	end)
 end
 
+-- Coalesce rapid WorldMap hooks (OnShow, SetMapID, OnMapChanged, OnSizeChanged, OnCanvasScaleChanged, ...)
+-- into a single deferred MapDraw() pass per frame so opening the world map never stalls.
+local mapDrawPending = false
+local function flushScheduledMapDraw()
+	mapDrawPending = false
+	if WorldMapFrame and WorldMapFrame:IsShown() then
+		Gatherer.MapNotes.MapDraw()
+	end
+end
+
+function Gatherer.MapNotes.ScheduleMapDraw()
+	if not (WorldMapFrame and WorldMapFrame:IsShown()) then return end
+	if not (Gatherer.Config and Gatherer.Config.GetSetting("mainmap.enable")) then return end
+	if C_Timer and C_Timer.After then
+		if mapDrawPending then return end
+		mapDrawPending = true
+		C_Timer.After(0, flushScheduledMapDraw)
+	else
+		Gatherer.MapNotes.MapDraw()
+	end
+end
+
 -- Hook MapWise, ElvUI, Leatrix_Maps, and native MapCanvas events
 local mapWiseHooked = false
 local function hookMapAddons()
@@ -259,14 +300,12 @@ local function hookMapAddons()
 		mapWiseHooked = true
 		if type(MapWiseAPI.Map.Render) == "function" then
 			hooksecurefunc(MapWiseAPI.Map, "Render", function()
-				Gatherer.MapNotes.UpdateOverlayLayering()
-				Gatherer.MapNotes.MapDraw()
+				Gatherer.MapNotes.ScheduleMapDraw()
 			end)
 		end
 		if type(MapWiseAPI.Map.Pan) == "function" then
 			hooksecurefunc(MapWiseAPI.Map, "Pan", function()
-				Gatherer.MapNotes.UpdateOverlayLayering()
-				Gatherer.MapNotes.MapDraw()
+				Gatherer.MapNotes.ScheduleMapDraw()
 			end)
 		end
 		if type(MapWiseAPI.Map.Layers) == "function" then
@@ -281,57 +320,57 @@ end
 if ( WorldMapFrame ) then
 	if ( WorldMapFrame.OnMapChanged ) then
 		hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 	if ( WorldMapFrame.SetMapID ) then
 		hooksecurefunc(WorldMapFrame, "SetMapID", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 	if ( WorldMapFrame.Maximize ) then
 		hooksecurefunc(WorldMapFrame, "Maximize", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 	if ( WorldMapFrame.Minimize ) then
 		hooksecurefunc(WorldMapFrame, "Minimize", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 	WorldMapFrame:HookScript("OnShow", function()
 		hookMapAddons()
 		Gatherer.MapNotes.UpdateWorldMapButton()
-		Gatherer.MapNotes.MapDraw()
+		Gatherer.MapNotes.ScheduleMapDraw()
 	end)
 	WorldMapFrame:HookScript("OnSizeChanged", function()
-		Gatherer.MapNotes.MapDraw()
+		Gatherer.MapNotes.ScheduleMapDraw()
 	end)
 	if WorldMapFrame.OnCanvasScaleChanged then
 		hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 	if WorldMapFrame.ScrollContainer then
 		if WorldMapFrame.ScrollContainer.OnCanvasSizeChanged then
 			hooksecurefunc(WorldMapFrame.ScrollContainer, "OnCanvasSizeChanged", function()
-				Gatherer.MapNotes.MapDraw()
+				Gatherer.MapNotes.ScheduleMapDraw()
 			end)
 		end
 		if WorldMapFrame.ScrollContainer.OnCanvasScaleChanged then
 			hooksecurefunc(WorldMapFrame.ScrollContainer, "OnCanvasScaleChanged", function()
-				Gatherer.MapNotes.MapDraw()
+				Gatherer.MapNotes.ScheduleMapDraw()
 			end)
 		end
 		WorldMapFrame.ScrollContainer:HookScript("OnSizeChanged", function()
-			Gatherer.MapNotes.MapDraw()
+			Gatherer.MapNotes.ScheduleMapDraw()
 		end)
 	end
 end
 
 if EventRegistry and type(EventRegistry.RegisterCallback) == "function" then
 	EventRegistry:RegisterCallback("MapCanvas.MapSet", function()
-		Gatherer.MapNotes.MapDraw()
+		Gatherer.MapNotes.ScheduleMapDraw()
 	end, Gatherer.MapNotes)
 end
 
