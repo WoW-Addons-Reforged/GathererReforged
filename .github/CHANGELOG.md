@@ -5,7 +5,7 @@ All notable changes to **Gatherer Reforged** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.1] - 2026-11-29
 
 ### Fixed
 - **World Map Opening Performance (`GUI/GatherMapNotes.lua`)**: Coalesced all `WorldMapFrame` / `ScrollContainer` / `EventRegistry` / `MapWise` draw hooks via `Gatherer.MapNotes.ScheduleMapDraw()` (`C_Timer.After(0, ...)`) so opening or resizing the world map triggers a single `MapDraw()` pass instead of 6–10 redundant synchronous redraws, and cached canvas/layer state in `UpdateOverlayLayering()` to skip unchanged 600-pin frame-level loops (Fixes #1).
